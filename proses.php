@@ -1,64 +1,128 @@
-
 <?php
+ob_start();
 session_start();
 
-// Check if form is submitted
-if ($_SERVER["REQUEST_METHOD"] == "POST") {
+// Get and clean POST form inputs
+$mode   = $_POST['mode'] ?? 'session';
+$name   = trim($_POST['name'] ?? '');
+$matric = strtoupper(trim($_POST['matric'] ?? ''));
+$ic     = trim($_POST['ic'] ?? '');
+$phone  = trim($_POST['phone'] ?? '');
+$email  = trim($_POST['email'] ?? '');
+$room   = $_POST['room'] ?? '';
 
-    // Get form data
-    $nama = htmlspecialchars($_POST['nama'] ?? '');
-    $ic = htmlspecialchars($_POST['ic'] ?? '');
-    $telefon = htmlspecialchars($_POST['telefon'] ?? '');
-    $alamat = htmlspecialchars($_POST['alamat'] ?? '');
-    $jenis = htmlspecialchars($_POST['jenis'] ?? '');
-    $tujuan = htmlspecialchars($_POST['tujuan'] ?? '');
+$hasError = false;
 
-    // Validate required fields
-    if (empty($nama) || empty($ic) || empty($telefon) || empty($jenis)) {
-        die("Sila lengkapkan semua maklumat yang diperlukan.");
+// Validate name
+if (empty($name)) {
+    $_SESSION['error_name'] = "Error: Please enter your name";
+    $hasError = true;
+}
+
+// Validate matric number (12 alphanumeric characters)
+if (empty($matric)) {
+    $_SESSION['error_matric'] = "Error: Please enter your matric no";
+    $hasError = true;
+} else if (!preg_match("/^[a-zA-Z0-9]{12}$/", $matric)) {
+    $_SESSION['error_matric'] = "Error: Matric No must be 12 alphanumeric characters";
+    $hasError = true;
+}
+
+// Validate IC number (12 digits)
+if (empty($ic)) {
+    $_SESSION['error_ic'] = "Error: Please enter your IC number";
+    $hasError = true;
+} else if (!preg_match("/^[0-9]{12}$/", $ic)) {
+    $_SESSION['error_ic'] = "Error: IC Number must be 12 digits without dashes";
+    $hasError = true;
+}
+
+// Validate phone number
+if (empty($phone)) {
+    $_SESSION['error_phone'] = "Error: Please enter your phone number";
+    $hasError = true;
+}
+
+// Validate email format
+if (empty($email)) {
+    $_SESSION['error_email'] = "Error: Please enter your email";
+    $hasError = true;
+} else if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    $_SESSION['error_email'] = "Error: Please enter a valid email address";
+    $hasError = true;
+}
+
+// Validate room selection
+if (empty($room)) {
+    $_SESSION['error_room'] = "Error: Please select a room type.";
+    $hasError = true;
+}
+
+$data = [
+    'name'   => $name,
+    'matric' => $matric,
+    'ic'     => $ic,
+    'phone'  => $phone,
+    'email'  => $email,
+    'room'   => $room
+];
+
+if ($hasError) {
+    // Keep user inputs if validation fails
+    $_SESSION['old_input'] = $data;
+} else {
+    // 1. Save simultaneously in SESSION
+    $_SESSION['saved_session'] = $data;
+
+    // 2. Save simultaneously in COOKIES
+    setcookie("cookie_data", json_encode($data), time() + 180, "/");
+
+    // 3. Save simultaneously in MYSQL
+    $conn = new mysqli("localhost", "root", "");
+    if ($conn->connect_error) {
+        die("Connection failed: " . $conn->connect_error);
     }
 
-    // Store data in SESSION
-    $_SESSION['nama'] = $nama;
-    $_SESSION['ic'] = $ic;
-    $_SESSION['telefon'] = $telefon;
-    $_SESSION['alamat'] = $alamat;
-    $_SESSION['jenis'] = $jenis;
-    $_SESSION['tujuan'] = $tujuan;
+    $conn->query("CREATE DATABASE IF NOT EXISTS kamsis_db");
+    $conn->select_db("kamsis_db");
 
-    // Store data in COOKIE (1 day)
-    setcookie("nama", $nama, time() + 86400, "/");
-    setcookie("ic", $ic, time() + 86400, "/");
+    $conn->query("CREATE TABLE IF NOT EXISTS applications (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        full_name VARCHAR(100) NOT NULL,
+        matric_no VARCHAR(12) NOT NULL,
+        ic_no VARCHAR(12) NOT NULL,
+        phone_no VARCHAR(20) NOT NULL,
+        email VARCHAR(100) NOT NULL,
+        room_type VARCHAR(50) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )");
 
-} else {
-    die("Akses tidak dibenarkan.");
+    $check = $conn->query("SELECT id FROM applications LIMIT 1");
+    if ($check && $check->num_rows > 0) {
+        $row = $check->fetch_assoc();
+        $id = $row['id'];
+        $stmt = $conn->prepare("UPDATE applications SET full_name = ?, matric_no = ?, ic_no = ?, phone_no = ?, email = ?, room_type = ? WHERE id = ?");
+        $stmt->bind_param("ssssssi", $name, $matric, $ic, $phone, $email, $room, $id);
+        if ($stmt->execute()) {
+            $_SESSION['success_msg'] = "Data saved simultaneously in SESSION, COOKIES & MYSQL.";
+        } else {
+            $_SESSION['db_error'] = "Database Error: " . $stmt->error;
+        }
+        $stmt->close();
+    } else {
+        $stmt = $conn->prepare("INSERT INTO applications (full_name, matric_no, ic_no, phone_no, email, room_type) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmt->bind_param("ssssss", $name, $matric, $ic, $phone, $email, $room);
+        if ($stmt->execute()) {
+            $_SESSION['success_msg'] = "Data saved simultaneously in SESSION, COOKIES & MYSQL.";
+        } else {
+            $_SESSION['db_error'] = "Database Error: " . $stmt->error;
+        }
+        $stmt->close();
+    }
+    $conn->close();
 }
-?>
 
-<!DOCTYPE html>
-<html lang="ms">
-<head>
-    <meta charset="UTF-8">
-    <title>Permohonan Berjaya</title>
-</head>
-<body>
-
-<h2>Permohonan Berjaya Dihantar!</h2>
-
-<h3>Maklumat Pemohon</h3>
-
-<p>Nama: <?php echo $nama; ?></p>
-<p>No. Kad Pengenalan: <?php echo $ic; ?></p>
-<p>No. Telefon: <?php echo $telefon; ?></p>
-<p>Alamat: <?php echo $alamat; ?></p>
-<p>Jenis Permohonan: <?php echo $jenis; ?></p>
-<p>Tujuan: <?php echo $tujuan; ?></p>
-
-<hr>
-
-<p>Data telah disimpan dalam PHP Session dan Cookie.</p>
-
-<a href="index.html">Kembali ke Borang</a>
-
-</body>
-</html>
+// Redirect back to index.php with active mode
+header("Location: index.php?mode=" . urlencode($mode));
+ob_end_flush();
+exit();
